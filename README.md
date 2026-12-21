@@ -1,7 +1,7 @@
 # WeekPantry
 
 **Your week, well fed.** A household recipe book, weekly meal planner and
-portion-aware shopping list, built with [NanoFaaS](https://github.com/miciav/nanofaas).
+portion-aware shopping list, built with [NanoFaaS](https://github.com/Nanofaas/nanofaas).
 
 ![WeekPantry weekly meal planner](evidence/desktop-week.png)
 
@@ -47,11 +47,9 @@ You need Docker, kubectl, Helm, Python >=3.12, curl, GNU tar, a default
 StorageClass and an image registry reachable from the nodes. The kubeconfig
 must point to the cluster you intend to use.
 
-The upstream NanoFaaS source repository is currently private. For the default
-chart download, install GitHub CLI (`gh`) and authenticate an account with
-access to `miciav/nanofaas`. Alternatively, set `NANOFAAS_CHART` to an already
-available, dependency-built chart. The default control-plane image itself is
-publicly available. WeekPantry does not redistribute private platform source.
+The [NanoFaaS chart repository](https://nanofaas.github.io/charts/index.yaml)
+is public. The installation downloads version 0.24.0 and verifies its SHA-256.
+For offline use, supply a local chart through `NANOFAAS_CHART`.
 
 Clone this repository; a NanoFaaS source checkout is not needed:
 
@@ -72,16 +70,11 @@ architecture. An HTTP registry needs a k3s mirror configuration; this script doe
 not configure the cluster. For private registries, configure imagePullSecrets in
 the function specs and adapter manifests.
 
-`deploy.sh` downloads the upstream NanoFaaS Helm chart at commit
-`4f3d58b73a9cc3a81ba069ea21806e2e57c3857f` and builds its locked dependencies.
-It uses authenticated `gh` access if the anonymous download fails.
-The chart and default public image use the version tag `0.22.0`. That tag
-does not identify the source revision: the lab was revalidated using a new JVM
-image built from the exact pinned commit, with an OCI revision label. See
-[NANOFAAS-NOTES.md](NANOFAAS-NOTES.md#2026-10-06--revalidation-after-identifying-the-old-lab-image)
-and [evidence/control-plane-values.yaml](evidence/control-plane-values.yaml).
-The local registry image in that override is specific to the lab. Build and
-push your own control-plane image to repeat the check elsewhere.
+`deploy.sh` uses the image pinned in the chart for first installation.
+To update an existing function image or environment, use `CONTROL_PLANE_VALUES`
+to select a Java build with the Kubernetes provider and
+[managed deployment updates](https://github.com/Nanofaas/nanofaas-control-plane-java/issues/249).
+The default 0.24.0 image predates that API. Keep using your override on upgrades.
 It creates resources in namespace `weekpantry`: random database credentials,
 a NanoFaaS Helm release, PostgreSQL, the adapter, and a function-registration Job.
 Existing Secrets and database data are preserved on subsequent deployments.
@@ -99,7 +92,6 @@ Optional deployment settings:
 | --- | --- |
 | `NODE_PORT` | NodePort, default `30188`; choose another free port for an existing lab |
 | `NANOFAAS_CHART` | Local, dependency-built chart directory for an offline or custom deployment |
-| `NANOFAAS_REF` | Full upstream commit SHA, overriding the pinned chart revision |
 | `CONTROL_PLANE_VALUES` | Additional Helm values, for example a locally available control-plane image |
 | `KUBECTL_BIN`, `HELM_BIN` | Paths to the kubectl and Helm executables |
 
@@ -109,10 +101,11 @@ explicit resources broke catalog reload in both the initial image and the
 fresh JVM build of the pinned commit. See
 [NANOFAAS-NOTES.md](NANOFAAS-NOTES.md) for the finding and workaround.
 
-Repeat the build and deploy with new tags to update the app. NanoFaaS PATCH does
-not update image/env, so the registration Job replaces changed function
-definitions. This briefly interrupts service; the database is preserved.
-An identical deploy leaves the two functions in place.
+Repeat the build and deploy with new tags to update the app. The registration
+Job sends a PATCH with the complete environment for each changed function,
+including the current database password for the API. A pending rollout retries
+on the next deployment. An unsupported PATCH or immutable configuration drift
+stops deployment without deleting the function. Identical functions stay in place.
 
 ## State and credentials
 
