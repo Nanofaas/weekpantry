@@ -17,5 +17,5 @@ COPY edge.py .
 CMD ["python", "-m", "uvicorn", "edge:app", "--host", "0.0.0.0", "--port", "8080"]
 
 FROM base AS function
-COPY domain.py runtime.py schema.sql seed.json index.html register.py function-specs.json .
+COPY domain.py runtime.py schema.sql seed.json index.html register.py function-specs.json ./
 CMD ["python", "-m", "uvicorn", "runtime:app", "--host", "0.0.0.0", "--port", "8080"]
