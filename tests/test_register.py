@@ -9,32 +9,45 @@ import register
 
 
 class RegisterTest(unittest.TestCase):
-    def test_replaces_a_function_whose_queue_configuration_changed(self):
+    def register(self, *, drift=False, status=200):
         specs = json.loads(Path(register.__file__).with_name("function-specs.json").read_text())
-        writes = []
+        self.writes = []
 
         def platform(request):
             name = request.url.path.rsplit("/", 1)[-1]
             if request.method == "GET":
                 live = next(s.copy() for s in specs if s["name"] == name)
-                live["image"] = "test/function:1"
-                live["env"] = live["env"].copy()
-                if name == "weekpantry-api":
-                    live["env"]["PGPASSWORD"] = "test-password"
-                live.update(effectiveExecutionMode="DEPLOYMENT", deploymentBackend="k8s", queueSize=1)
+                live.update(image="test/function:1", effectiveExecutionMode="DEPLOYMENT",
+                            deploymentBackend="k8s")
+                if drift:
+                    live["queueSize"] = 1
                 return httpx.Response(200, json=live)
-            writes.append((request.method, name))
-            if request.method == "DELETE":
-                return httpx.Response(204)
-            body = json.loads(request.content)
-            self.assertEqual(body["queueSize"], 100)
-            return httpx.Response(201, json={"effectiveExecutionMode": "DEPLOYMENT", "deploymentBackend": "k8s"})
+            self.writes.append((request.method, name, json.loads(request.content)))
+            return httpx.Response(status, json={"effectiveExecutionMode": "DEPLOYMENT", "deploymentBackend": "k8s"})
 
-        transport_client = httpx.Client(base_url="http://platform", transport=httpx.MockTransport(platform))
-        with patch.dict(os.environ, FUNCTION_IMAGE="test/function:1", APP_PASSWORD="test-password"), \
-             patch.object(register.httpx, "Client", return_value=transport_client):
+        client = httpx.Client(base_url="http://platform", transport=httpx.MockTransport(platform))
+        with patch.dict(os.environ, FUNCTION_IMAGE="test/function:2", APP_PASSWORD="test-password"), \
+             patch.object(register.httpx, "Client", return_value=client):
             register.register_functions()
-        self.assertEqual([m for m, name in writes], ["DELETE", "POST", "DELETE", "POST"])
+
+    def test_updates_both_managed_functions_without_deletion(self):
+        self.register()
+        self.assertEqual([method for method, _, _ in self.writes], ["PATCH", "PATCH"])
+        for _, name, body in self.writes:
+            self.assertEqual(body["image"], "test/function:2")
+            self.assertNotIn("queueSize", body)
+            if name == "weekpantry-api":
+                self.assertEqual(body["env"]["PGPASSWORD"], "test-password")
+
+    def test_refuses_immutable_drift(self):
+        with self.assertRaisesRegex(RuntimeError, "immutable"):
+            self.register(drift=True)
+        self.assertEqual(self.writes, [])
+
+    def test_never_deletes_when_a_rollout_fails(self):
+        with self.assertRaisesRegex(RuntimeError, "HTTP 409"):
+            self.register(status=409)
+        self.assertEqual([method for method, _, _ in self.writes], ["PATCH"])
 
 
 if __name__ == "__main__":

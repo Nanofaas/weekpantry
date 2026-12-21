@@ -14,38 +14,16 @@ fi
 task_tmp="$(mktemp -d)"
 trap 'rm -rf "$task_tmp"' EXIT
 chmod 700 "$task_tmp"
-# Fetch only the upstream chart, pinned to the revision used by this app.
-# A local chart can be supplied for offline deployments.
 chart="${NANOFAAS_CHART:-}"
 if [[ -z "$chart" ]]; then
-    nanofaas_ref="${NANOFAAS_REF:-4f3d58b73a9cc3a81ba069ea21806e2e57c3857f}"
-    if [[ ! "$nanofaas_ref" =~ ^[0-9a-f]{40}$ ]]; then
-        echo 'NANOFAAS_REF must be a full upstream commit SHA' >&2
-        exit 1
-    fi
-    mkdir "$task_tmp/chart"
-    if ! curl --fail --location --silent --show-error \
-        "https://codeload.github.com/miciav/nanofaas/tar.gz/$nanofaas_ref" \
-        -o "$task_tmp/nanofaas.tar.gz"; then
-        # The current upstream source repository is private. Do not vendor it.
-        if ! command -v gh >/dev/null; then
-            echo 'Chart download needs upstream access: authenticate gh or set NANOFAAS_CHART' >&2
-            exit 1
-        fi
-        echo 'Downloading the upstream chart with authenticated GitHub access'
-        gh api "repos/miciav/nanofaas/tarball/$nanofaas_ref" > "$task_tmp/nanofaas.tar.gz"
-    fi
-    tar -xzf "$task_tmp/nanofaas.tar.gz" --wildcards --strip-components=3 \
-        -C "$task_tmp/chart" '*/deploy/helm/nanofaas/*'
-    chart="$task_tmp/chart/nanofaas"
-    # Resolve locked dependencies even with an empty local Helm configuration.
-    # Keep repository configuration and cache isolated from the user's Helm setup.
-    mkdir "$task_tmp/helm-cache"
-    helm_repo_args=(--repository-config "$task_tmp/helm-repositories.yaml"
-                    --repository-cache "$task_tmp/helm-cache")
-    "$helm_bin" repo add prometheus-community \
-        https://prometheus-community.github.io/helm-charts "${helm_repo_args[@]}"
-    "$helm_bin" dependency build "$chart" "${helm_repo_args[@]}"
+    "$helm_bin" pull --repo https://nanofaas.github.io/charts nanofaas \
+        --version 0.24.0 --destination "$task_tmp"
+    chart="$task_tmp/nanofaas-0.24.0.tgz"
+    python3 - "$chart" <<'PYTHON'
+import hashlib, pathlib, sys
+if hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest() != "b4f06f56f259b6bf0e0f894ec50e84a74214aacf9b3fa9a0380439f3495ff6a7":
+    raise SystemExit("Unexpected NanoFaaS chart digest")
+PYTHON
 fi
 "$kubectl_bin" create namespace weekpantry --dry-run=client -o yaml | "$kubectl_bin" apply -f -
 if ! "$kubectl_bin" -n weekpantry get secret weekpantry-db >/dev/null 2>&1; then
